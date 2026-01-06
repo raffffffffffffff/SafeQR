@@ -32,6 +32,12 @@ yarn-error.*
 
 # local env files
 .env*.local
+.env
+backend/.env
+
+# backend cache
+backend/proxy-cache.db
+backend/openphish-cache.txt
 
 # typescript
 *.tsbuildinfo

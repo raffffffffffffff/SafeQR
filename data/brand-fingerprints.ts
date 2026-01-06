@@ -1,0 +1,15 @@
+export const brandFingerprints: Record<string, { primary: string; aliases: string[] }> = {
+  'apple': { primary: 'apple.com', aliases: ['appleid', 'icloud', 'itunes'] },
+  'google': { primary: 'google.com', aliases: ['gmail', 'accounts.google'] },
+  'microsoft': { primary: 'microsoft.com', aliases: ['live', 'outlook', 'office'] },
+  'paypal': { primary: 'paypal.com', aliases: ['paypall', 'paypal-secure'] },
+  'bank': { primary: 'bank.example', aliases: ['secure-bank', 'onlinebank'] },
+  'roblox': { primary: 'roblox.com', aliases: ['robux', 'rbx', 'roblox-login'] },
+  'steam': { primary: 'steampowered.com', aliases: ['steamcommunity', 'steam-login'] },
+  'discord': { primary: 'discord.com', aliases: ['discordapp', 'discord-login'] },
+  'telegram': { primary: 'telegram.org', aliases: ['t.me', 'telegram-login'] },
+  'yandex': { primary: 'yandex.ru', aliases: ['yandexid', 'passport.yandex'] },
+  'sberbank': { primary: 'sberbank.ru', aliases: ['sber', 'sberbank-online'] },
+  'tinkoff': { primary: 'tinkoff.ru', aliases: ['tinkoffid', 'tbank'] },
+  'vk': { primary: 'vk.com', aliases: ['vkontakte', 'vk-login'] },
+};

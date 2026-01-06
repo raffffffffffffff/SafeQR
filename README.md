@@ -1,50 +1,153 @@
-# Welcome to your Expo app 👋
+# SafeQR (Expo + Router)
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+Мобильный сканер QR‑кодов с «gatekeeper»-логикой: показывает цепочку редиректов, агрегирует результаты Safe Browsing / VirusTotal / OpenPhish и локальных эвристик, а затем показывает пользователю результат насколько безопасен QR‑код.
 
-## Get started
+## Быстрый запуск проекта
+1) npm install (если нужно)
+2) cd backend -> node server.js (в одном окне терминале)
+3) npm start (в другом окне терминала)
 
-1. Install dependencies
+## Принцип работы (коротко)
+1) Пользователь сканирует QR, загружает фото с QR или вставляет ссылку.  
+2) Клиент нормализует URL и запускает оффлайн‑эвристику.  
+3) Клиент обращается к backend‑прокси за внешними проверками и редиректами.  
+4) Клиент агрегирует результаты, вычисляет риск‑скор, выставляет флаг.  
+5) GREEN → автопереход, YELLOW → подтверждение, RED → блокировка.  
 
-   ```bash
-   npm install
-   ```
+## Функциональность
+- QR‑сканирование и ручной ввод URL.
+- Загрузка фото с QR‑кодом и проверка по изображению.
+- Автопереход по GREEN, подтверждение для YELLOW, блокировка для RED.
+- Цепочка редиректов U0→U1→…→Uk с таймаутами и лимитами (показывается до 20 переходов; >10 → RED).
+- Риск‑скор и понятные причины для каждого флага.
+- Детальные карточки источников (Safe Browsing, VirusTotal, OpenPhish, Offline) с просмотром подробностей.
+- Оффлайн‑эвристика:
+  - омоглифы (UTS #39), смешанные алфавиты, Punycode;
+  - подозрительные TLD и IP‑URL;
+  - слишком длинный URL, энтропия домена, подозрительные слова;
+  - бренд‑спуфинг и анализ поддоменов;
+  - локальный whitelist/blocklist.
+- Кеширование:
+  - клиент: AsyncStorage (история, OpenPhish‑кеш);
+  - сервер: SQLite (proxy‑cache.db, TTL 30 минут).
+- Темы: светлая/тёмная.
+- Web‑демо с «телефонной» шириной (макс 520px), чтобы удобно показывать с ноутбука.
 
-2. Start the app
+## Архитектура и поток данных
+### Клиент (Expo)
+- UI: `app/(tabs)/index.tsx` (сканер, ввод URL, вывод результата).
+- Контекст: `providers/scan-context.tsx` (история сканов, настройки провайдеров).
+- Логика проверок: `services/check-service.ts` (нормализация URL, вызов backend, агрегация, кеш).
+- Оффлайн‑эвристика: `services/offline-heuristics.ts` (омоглифы, IDN, бренд‑спуфинг и др.).
+- Компоненты: `components/security/*` (карточки флагов, редиректов, провайдеров).
 
-   ```bash
-   npx expo start
-   ```
+### Сервер (Node)
+- `backend/server.js`: прокси для Safe Browsing, VirusTotal, OpenPhish.
+- SQLite‑кеш: `backend/proxy-cache.db`, TTL 30 минут.
+- OpenPhish‑кеш: `backend/openphish-cache.txt`, обновление каждый час (или по `OPENPHISH_REFRESH_MS`).
+- Эндпоинты:
+  - `POST /scan` — агрегированный ответ от провайдеров + редиректы.
+  - `GET /openphish` — выгрузка OpenPhish‑кеша для оффлайн‑режима клиента.
+  - SSRF‑защита: блокировка локальных/приватных адресов (можно отключить через `ALLOW_PRIVATE_NETWORKS=true`).
 
-In the output, you'll find options to open the app in a
+### Поток данных
+1) QR/ввод → `checkUrl()` (клиент).  
+2) Оффлайн‑эвристика формирует первичные причины.  
+3) Запрос к backend‑прокси: Safe Browsing, VT, OpenPhish, редиректы.  
+4) Результаты агрегируются в `RiskAssessment`: flag, score, reasons.  
+5) UI показывает флаг/причины и управляет переходом по ссылке.  
 
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
+## Технологии
+- React Native + Expo + Expo Router (TypeScript).
+- `expo-camera` для сканирования QR.
+- `expo-image-picker` для загрузки фото с QR‑кодом.
+- AsyncStorage для клиентского кеша.
+- Node.js + Express для прокси‑сервера.
+- SQLite (node:sqlite) для кеша на backend.
+- Google Safe Browsing API, VirusTotal API, OpenPhish feed.
 
-You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
+## Детальная логика проверки
+### 1) Нормализация URL
+Если пользователь вводит адрес без схемы, автоматически добавляется `https://`.
 
-## Get a fresh project
+### 2) Оффлайн‑эвристика
+Срабатывает до сетевых запросов и используется даже без интернета:
+- омоглифы, смешанные алфавиты, Punycode;
+- подозрительные TLD, IP‑адрес в URL;
+- длинные URL, энтропия, подозрительные слова;
+- бренд‑спуфинг;
+- локальные whitelist/blocklist;
+- OpenPhish‑кеш (скачан через backend и сохранён в AsyncStorage).
 
-When you're ready, run:
+### 3) Внешние источники (через backend)
+- Safe Browsing — проверка по `threatMatches:find`.
+- VirusTotal — `POST /urls` + `GET /analyses/{id}` (fallback `GET /urls/{base64}`).
+- OpenPhish — проверка по локальному файлу на сервере.
 
+### 4) Редиректы
+Backend вручную проходит по редиректам `GET redirect: manual`:
+- лимит 30 шагов, стенд‑таймер 7s;
+- клиент показывает до 20 шагов;
+- если редиректов >10 → RED.
+
+### 5) Система флагов
+- GREEN: безопасно, автопереход разрешён.
+- YELLOW: риски, нужен диалог подтверждения.
+- RED: блокировка перехода.
+- Для доверенных доменов снижена чувствительность к единичным срабатываниям VT.
+
+## Backend‑прокси (Node)
+Папка `backend/` — Express + SQLite.
+- `POST /scan` принимает URL и возвращает:
+  - `providerVerdicts` (Safe Browsing / VT / OpenPhish),
+  - `redirectChain` (цепочка редиректов),
+  - `redirectTotal` и `redirectLimitHit`.
+- `GET /openphish` возвращает локальный кеш OpenPhish для оффлайн‑режима клиента.
+- Таймауты внешних запросов: 5 секунд.
+- Лимит редиректов: до 30 переходов, общий стенд‑таймер 7 секунд.
+- OpenPhish хранится локально в `backend/openphish-cache.txt`, обновляется каждый час (или по `OPENPHISH_REFRESH_MS`).
+- Кеш результатов: SQLite `proxy-cache.db`, TTL 30 минут (не кеширует при ошибках провайдеров).
+- SSRF‑защита: блокировка private/loopback адресов (можно отключить через `ALLOW_PRIVATE_NETWORKS=true`).
+
+## Логика флагов
+- GREEN: безопасно, автопереход разрешён.
+- YELLOW: есть риски, нужен подтверждающий диалог.
+- RED: блокировка перехода (например, редиректов >10 или вредоносный вердикт).
+- Для доверенных доменов приоритет выше единичных ложных срабатываний VT.
+
+## Запуск проекта
 ```bash
-npm run reset-project
+npm install
+npx expo start
 ```
 
-This command will move the starter code to the **app-example** directory and create a blank **app** directory where you can start developing.
+Примечания:
+- Требования: Android 10+, iOS 14+.
+- Для web нужен HTTPS, чтобы браузер разрешил камеру.
+- На Android‑эмуляторе `localhost` заменяется на `10.0.2.2`.
 
-## Learn more
+## Запуск backend‑прокси
+```bash
+cd backend
+cp ../.env.example .env
+npm install
+node server.js
+```
 
-To learn more about developing your project with Expo, look at the following resources:
+## Переменные окружения
+`.env` в корне проекта:
+- `EXPO_PUBLIC_API_BASE_URL` — URL backend‑прокси (например, `http://192.168.1.10:4000`).
+- `SAFE_BROWSING_API_KEY` — ключ Google Safe Browsing.
+- `VIRUSTOTAL_API_KEY` — ключ VirusTotal.
+- `ALLOW_PRIVATE_NETWORKS` — `true` чтобы разрешить проверку локальных IP/доменов (по умолчанию блокируется для защиты от SSRF).
+- `OPENPHISH_REFRESH_MS` — интервал обновления OpenPhish‑кеша (мс).
+- `OPENPHISH_REQUEST_TIMEOUT_MS` — таймаут загрузки OpenPhish‑фида (мс).
+- `OPENPHISH_REFRESH_RETRIES` — число попыток обновления OpenPhish.
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
-
-## Join the community
-
-Join our community of developers creating universal apps.
-
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+## Траблшутинг
+- Оффлайн OpenPhish не срабатывает:
+  1) Запусти backend с интернетом, чтобы он обновил кеш.
+  2) Открой приложение онлайн хотя бы один раз, чтобы скачать кеш.
+  3) После этого оффлайн‑проверка работает из AsyncStorage.
+- На Android‑эмуляторе не работает `localhost`:
+  - используй `10.0.2.2` в `EXPO_PUBLIC_API_BASE_URL`.

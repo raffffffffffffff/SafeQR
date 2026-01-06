@@ -1,98 +1,426 @@
-import { Image } from 'expo-image';
-import { Platform, StyleSheet } from 'react-native';
+import { CameraView, type BarcodeScanningResult, scanFromURLAsync, useCameraPermissions } from 'expo-camera';
+import * as ImagePicker from 'expo-image-picker';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Linking,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { HelloWave } from '@/components/hello-wave';
-import ParallaxScrollView from '@/components/parallax-scroll-view';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { Link } from 'expo-router';
+import { AnalysisCard } from '@/components/security/analysis-card';
+import { RiskBadge } from '@/components/security/risk-badge';
+import { Colors } from '@/constants/theme';
+import { FlagColors } from '@/constants/security';
+import { useColorScheme } from '@/hooks/use-color-scheme';
+import { useScanContext } from '@/providers/scan-context';
+import { checkUrl } from '@/services/check-service';
+import type { ScanRecord } from '@/types/security';
 
-export default function HomeScreen() {
+export default function ScanScreen() {
+  const colorScheme = useColorScheme();
+  const isDark = colorScheme === 'dark';
+  const palette = {
+    bg: Colors[colorScheme].background,
+    text: isDark ? '#e5e7eb' : '#0f172a',
+    muted: isDark ? '#cbd5e1' : '#475569',
+    surface: isDark ? '#0b1727' : '#0b1727',
+    surfaceAlt: isDark ? '#0f172a' : '#fff',
+    border: isDark ? '#1f2937' : '#e2e8f0',
+  };
+  const { addRecord, last, history, providerConfig } = useScanContext();
+  const [permission, requestPermission] = useCameraPermissions();
+  const [inputUrl, setInputUrl] = useState('');
+  const [checking, setChecking] = useState(false);
+  const [status, setStatus] = useState('Сканер готов');
+  const [error, setError] = useState('');
+  const [record, setRecord] = useState<ScanRecord | undefined>(last);
+  const [autoOpenedId, setAutoOpenedId] = useState<string | undefined>();
+
+  useEffect(() => {
+    if (!permission) {
+      requestPermission();
+    }
+  }, [permission, requestPermission]);
+
+  const handleScan = async (data: string) => {
+    if (checking) return;
+    await runCheck(data);
+  };
+
+  const onBarcodeScanned = ({ data }: BarcodeScanningResult) => {
+    setStatus('Проверяю URL...');
+    handleScan(data);
+  };
+
+  const runCheck = async (value: string) => {
+    const target = value.trim();
+    if (!target) return;
+
+    setChecking(true);
+    setError('');
+    setStatus('Проверка ссылки...');
+    try {
+      const result = await checkUrl(target, { config: providerConfig, forceRefresh: true });
+      setRecord(result);
+      addRecord(result);
+      setStatus('Готово');
+      setInputUrl(result.url);
+    } catch (err) {
+      const message = err instanceof Error && err.message ? err.message : 'Не удалось проверить ссылку. Попробуйте еще раз.';
+      setError(message);
+      setStatus('Ошибка проверки');
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const totals = useMemo(() => {
+    const summary = { green: 0, yellow: 0, red: 0 };
+    history.forEach((entry) => {
+      summary[entry.assessment.flag] += 1;
+    });
+    return summary;
+  }, [history]);
+
+  const requestCam = async () => {
+    if (!permission?.granted) {
+      await requestPermission();
+    }
+  };
+
+  const handleManualOpen = () => {
+    if (!record) return;
+    if (record.assessment.flag === 'red') {
+      setError('Ссылка заблокирована: переход запрещён');
+      return;
+    }
+    if (record.assessment.flag === 'yellow') {
+      Alert.alert(
+        'Подтверждение',
+        'Обнаружены подозрительные признаки. Перейти по ссылке?',
+        [
+          { text: 'Отмена', style: 'cancel' },
+          {
+            text: 'Перейти',
+            style: 'default',
+            onPress: () => Linking.openURL(record.url).catch(() => setError('Не удалось открыть ссылку')),
+          },
+        ],
+      );
+      return;
+    }
+    Linking.openURL(record.url).catch(() => setError('Не удалось открыть ссылку'));
+  };
+
+  const handlePickImage = async () => {
+    if (checking) return;
+    setError('');
+    setStatus('Сканирую изображение...');
+    setChecking(true);
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        setError('Нужен доступ к фото, чтобы найти QR-код на изображении.');
+        setStatus('Сканер готов');
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: false,
+        quality: 1,
+      });
+      if (result.canceled) {
+        setStatus('Сканер готов');
+        return;
+      }
+      const uri = result.assets?.[0]?.uri;
+      if (!uri) {
+        setError('Не удалось загрузить изображение.');
+        setStatus('Сканер готов');
+        return;
+      }
+      const codes = await scanFromURLAsync(uri, ['qr']);
+      if (!codes.length) {
+        setError('QR-код не найден на изображении.');
+        setStatus('Сканер готов');
+        return;
+      }
+      setChecking(false);
+      await runCheck(codes[0].data);
+    } catch (err) {
+      setError('Не удалось обработать изображение.');
+      setStatus('Ошибка проверки');
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  useEffect(() => {
+    if (record && record.assessment.flag === 'green' && record.id !== autoOpenedId) {
+      setAutoOpenedId(record.id);
+      Linking.openURL(record.url).catch(() => {
+        setError('Не удалось открыть ссылку автоматически');
+      });
+    }
+  }, [record, autoOpenedId]);
+
   return (
-    <ParallaxScrollView
-      headerBackgroundColor={{ light: '#A1CEDC', dark: '#1D3D47' }}
-      headerImage={
-        <Image
-          source={require('@/assets/images/partial-react-logo.png')}
-          style={styles.reactLogo}
-        />
-      }>
-      <ThemedView style={styles.titleContainer}>
-        <ThemedText type="title">Welcome!</ThemedText>
-        <HelloWave />
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 1: Try it</ThemedText>
-        <ThemedText>
-          Edit <ThemedText type="defaultSemiBold">app/(tabs)/index.tsx</ThemedText> to see changes.
-          Press{' '}
-          <ThemedText type="defaultSemiBold">
-            {Platform.select({
-              ios: 'cmd + d',
-              android: 'cmd + m',
-              web: 'F12',
-            })}
-          </ThemedText>{' '}
-          to open developer tools.
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <Link href="/modal">
-          <Link.Trigger>
-            <ThemedText type="subtitle">Step 2: Explore</ThemedText>
-          </Link.Trigger>
-          <Link.Preview />
-          <Link.Menu>
-            <Link.MenuAction title="Action" icon="cube" onPress={() => alert('Action pressed')} />
-            <Link.MenuAction
-              title="Share"
-              icon="square.and.arrow.up"
-              onPress={() => alert('Share pressed')}
-            />
-            <Link.Menu title="More" icon="ellipsis">
-              <Link.MenuAction
-                title="Delete"
-                icon="trash"
-                destructive
-                onPress={() => alert('Delete pressed')}
-              />
-            </Link.Menu>
-          </Link.Menu>
-        </Link>
+    <SafeAreaView style={{ flex: 1, backgroundColor: palette.bg }} edges={['top']}>
+      <ScrollView contentContainerStyle={[styles.container, { backgroundColor: palette.bg }]}>
+        <View style={[styles.header, styles.maxWidth]}>
+          <Text style={[styles.title, { color: palette.text }]}>SafeQR Gatekeeper</Text>
+        </View>
 
-        <ThemedText>
-          {`Tap the Explore tab to learn more about what's included in this starter app.`}
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 3: Get a fresh start</ThemedText>
-        <ThemedText>
-          {`When you're ready, run `}
-          <ThemedText type="defaultSemiBold">npm run reset-project</ThemedText> to get a fresh{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> directory. This will move the current{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> to{' '}
-          <ThemedText type="defaultSemiBold">app-example</ThemedText>.
-        </ThemedText>
-      </ThemedView>
-    </ParallaxScrollView>
+        <View
+          style={[
+            styles.scannerCard,
+            styles.maxWidth,
+            { backgroundColor: palette.surface, borderColor: palette.border, borderWidth: 1 },
+          ]}>
+          <View style={styles.scannerHeader}>
+            <Text style={styles.scannerTitle}>QR-сканер</Text>
+            <Text style={styles.status}>{status}</Text>
+          </View>
+
+          {permission?.granted ? (
+            <View style={styles.scannerBox}>
+              <CameraView
+                style={StyleSheet.absoluteFillObject}
+                facing="back"
+                barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+                onBarcodeScanned={checking ? undefined : onBarcodeScanned}
+              />
+              <View style={styles.overlay}>
+                <Text style={styles.overlayText}>Наведи камеру на QR</Text>
+              </View>
+            </View>
+          ) : (
+            <View style={styles.permissionBlock}>
+              <Text style={styles.permissionText}>Нет доступа к камере</Text>
+              <Pressable style={styles.primaryButton} onPress={requestCam}>
+                <Text style={styles.buttonLabel}>Разрешить доступ</Text>
+              </Pressable>
+            </View>
+          )}
+
+          <View style={styles.inputRow}>
+            <TextInput
+              value={inputUrl}
+              onChangeText={setInputUrl}
+              placeholder="Вставьте ссылку для проверки"
+              placeholderTextColor={isDark ? '#94a3b8' : '#64748b'}
+              style={[
+                styles.input,
+                {
+                  backgroundColor: isDark ? '#111827' : '#ffffff',
+                  color: isDark ? '#e5e7eb' : '#0f172a',
+                  borderColor: palette.border,
+                },
+              ]}
+              autoCapitalize="none"
+            />
+            <Pressable
+              style={[styles.primaryButton, { backgroundColor: FlagColors.yellow }]}
+              onPress={() => runCheck(inputUrl)}
+              disabled={checking}>
+              <Text style={styles.buttonLabel}>{checking ? 'Проверяю...' : 'Проверить'}</Text>
+            </Pressable>
+          </View>
+          <Pressable
+            style={[
+              styles.secondaryButton,
+              { borderColor: palette.border, backgroundColor: isDark ? '#0f172a' : '#ffffff' },
+            ]}
+            onPress={handlePickImage}
+            disabled={checking}>
+            <Text style={[styles.secondaryLabel, { color: palette.text }]}>Загрузить фото QR</Text>
+          </Pressable>
+          {error ? <Text style={styles.error}>{error}</Text> : null}
+          {checking && (
+            <View style={styles.loadingRow}>
+              <ActivityIndicator color={FlagColors.yellow} />
+              <Text style={styles.status}>Запросы к SafeBrowsing, VT, OpenPhish...</Text>
+            </View>
+          )}
+        </View>
+
+        {record ? (
+          <View style={styles.maxWidth}>
+            <AnalysisCard assessment={record.assessment} />
+          </View>
+        ) : (
+          <View
+            style={[
+              styles.placeholder,
+              styles.maxWidth,
+              { backgroundColor: palette.surfaceAlt, borderColor: palette.border },
+            ]}>
+            <Text style={[styles.placeholderText, { color: palette.muted }]}>
+              Сканируйте QR-код или вставьте ссылку — покажем редиректы и риск-скор.
+            </Text>
+          </View>
+        )}
+
+        {record ? (
+          <View style={[styles.actions, styles.maxWidth]}>
+            <Pressable
+              disabled={record.assessment.flag === 'red'}
+              style={[
+                styles.primaryButton,
+                record.assessment.flag === 'green'
+                  ? null
+                  : record.assessment.flag === 'yellow'
+                    ? { backgroundColor: '#f59e0b' }
+                    : { backgroundColor: '#9ca3af' },
+              ]}
+              onPress={handleManualOpen}>
+              <Text style={styles.buttonLabel}>
+                {record.assessment.flag === 'yellow'
+                  ? 'Перейти с подтверждением'
+                  : record.assessment.flag === 'red'
+                    ? 'Блокировано'
+                    : 'Перейти по ссылке'}
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  titleContainer: {
+  container: {
+    padding: 16,
+    gap: 16,
+    paddingBottom: 32,
+    alignItems: 'center',
+  },
+  maxWidth: {
+    width: '100%',
+    maxWidth: 520,
+  },
+  header: {
+    gap: 8,
+  },
+  title: {
+    fontSize: 28,
+    fontWeight: '800',
+    color: '#0f172a',
+  },
+  subtitle: {
+    fontSize: 15,
+    color: '#475569',
+  },
+  scannerCard: {
+    backgroundColor: '#0b1727',
+    borderRadius: 18,
+    padding: 14,
+    gap: 10,
+    borderWidth: 1,
+  },
+  scannerHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  scannerTitle: {
+    color: '#e2e8f0',
+    fontWeight: '700',
+    fontSize: 16,
+  },
+  status: {
+    color: '#cbd5e1',
+    fontSize: 12,
+  },
+  scannerBox: {
+    height: 240,
+    borderRadius: 14,
+    overflow: 'hidden',
+    backgroundColor: '#111827',
+  },
+  overlay: {
+    position: 'absolute',
+    bottom: 10,
+    alignSelf: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    backgroundColor: '#0f172a',
+    borderRadius: 10,
+  },
+  overlayText: {
+    color: '#e2e8f0',
+  },
+  permissionBlock: {
+    height: 220,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#1f2937',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  permissionText: {
+    color: '#e2e8f0',
+    fontSize: 13,
+  },
+  inputRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  input: {
+    flex: 1,
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  primaryButton: {
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    backgroundColor: '#0fa958',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  secondaryButton: {
+    borderRadius: 12,
+    paddingVertical: 10,
+    alignItems: 'center',
+    borderWidth: 1,
+  },
+  buttonLabel: {
+    color: '#0b1727',
+    fontWeight: '700',
+  },
+  secondaryLabel: {
+    fontWeight: '700',
+  },
+  error: {
+    color: '#f87171',
+    marginTop: 4,
+  },
+  loadingRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
-  stepContainer: {
+  placeholder: {
+    padding: 16,
+    borderRadius: 16,
     gap: 8,
-    marginBottom: 8,
+    borderWidth: 1,
   },
-  reactLogo: {
-    height: 178,
-    width: 290,
-    bottom: 0,
-    left: 0,
-    position: 'absolute',
+  placeholderText: {
+    fontSize: 13,
+  },
+  actions: {
+    width: '100%',
+    alignItems: 'center',
   },
 });
