@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 
 import { defaultProviderConfig } from '@/constants/security';
 import { sandboxRedirectSamples } from '@/data/trusted-domains';
+import { predictOfflineMlRisk } from '@/services/offline-ml';
 import { runOfflineHeuristics, setOpenPhishCache } from '@/services/offline-heuristics';
 import type {
   CachedAssessment,
@@ -15,16 +16,24 @@ import type {
 
 const cache = new Map<string, CachedAssessment>();
 const STORAGE_PREFIX = 'safeqr-cache:';
+const STORAGE_INDEX_KEY = 'safeqr-cache:index';
 const OPENPHISH_STORAGE_KEY = 'safeqr-openphish-cache';
-const OPENPHISH_TTL_MS = 1000 * 60 * 60 * 6;
 const OPENPHISH_CHECK_MS = 1000 * 60 * 10;
-const SSRF_ERROR_MESSAGE = 'Так делать нельзя: доступ к локальным адресам запрещён.';
+const STORAGE_TTL_MS = 1000 * 60 * 30;
+const STORAGE_MAX_ENTRIES = 300;
+const MEMORY_CACHE_MAX_ENTRIES = 300;
+const SSRF_ERROR_MESSAGE = 'Ошибка: доступ к локальным адресам запрещён.';
 
 let openPhishCachedEntries: string[] = [];
 let openPhishCachedAt = 0;
 let openPhishLoaded = false;
 let openPhishRefreshing = false;
 let openPhishCheckedAt = 0;
+
+type StorageIndexEntry = {
+  key: string;
+  cachedAt: number;
+};
 
 const clampScore = (value: number) => Math.min(100, Math.max(0, Math.round(value)));
 
@@ -35,6 +44,34 @@ const normalizeUrl = (value: string) => {
   return value;
 };
 
+const setMemoryCache = (url: string, entry: CachedAssessment) => {
+  if (cache.has(url)) {
+    cache.delete(url);
+  }
+  cache.set(url, entry);
+  if (cache.size > MEMORY_CACHE_MAX_ENTRIES) {
+    const oldest = cache.keys().next().value as string | undefined;
+    if (oldest) {
+      cache.delete(oldest);
+    }
+  }
+};
+
+const loadStorageIndex = async (): Promise<StorageIndexEntry[]> => {
+  try {
+    const raw = await AsyncStorage.getItem(STORAGE_INDEX_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is StorageIndexEntry =>
+        item && typeof item.key === 'string' && typeof item.cachedAt === 'number',
+    );
+  } catch (error) {
+    return [];
+  }
+};
+
 const resolveApiBase = () => {
   let apiBase = process.env.EXPO_PUBLIC_API_BASE_URL || 'http://localhost:4000';
   if (apiBase.includes('localhost') && Platform.OS === 'android') {
@@ -43,11 +80,13 @@ const resolveApiBase = () => {
   return apiBase;
 };
 
-const fetchWithTimeout = async (url: string, ms = 3000) => {
+const resolveClientToken = () => (process.env.EXPO_PUBLIC_CLIENT_TOKEN || '').trim();
+
+const fetchWithTimeout = async (url: string, ms = 3000, init?: RequestInit) => {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), ms);
   try {
-    return await fetch(url, { signal: controller.signal });
+    return await fetch(url, { ...init, signal: controller.signal });
   } finally {
     clearTimeout(timer);
   }
@@ -68,7 +107,6 @@ const applyOpenPhishPayload = async (payload: { entries?: string[]; updatedAt?: 
       JSON.stringify({ updatedAt: openPhishCachedAt, entries: openPhishCachedEntries }),
     );
   } catch (error) {
-    // ignore
   }
 };
 
@@ -86,7 +124,6 @@ const ensureOpenPhishCache = async (apiBase: string) => {
         }
       }
     } catch (error) {
-      // ignore
     }
   }
 
@@ -96,7 +133,16 @@ const ensureOpenPhishCache = async (apiBase: string) => {
   openPhishRefreshing = true;
   openPhishCheckedAt = Date.now();
   try {
-    const response = await fetchWithTimeout(`${apiBase}/openphish`, 4000);
+    const clientToken = resolveClientToken();
+    const headers: Record<string, string> = {};
+    if (clientToken) {
+      headers['X-Client-Token'] = clientToken;
+    }
+    const response = await fetchWithTimeout(
+      `${apiBase}/openphish`,
+      4000,
+      Object.keys(headers).length ? { headers } : undefined,
+    );
     if (response.ok) {
       const payload = await response.json();
       const remoteUpdatedAt =
@@ -108,7 +154,6 @@ const ensureOpenPhishCache = async (apiBase: string) => {
       }
     }
   } catch (error) {
-    // ignore
   } finally {
     openPhishRefreshing = false;
   }
@@ -223,8 +268,8 @@ const buildAssessment = (
   positiveReasons: string[],
   negativeReasons: string[],
 ): RiskAssessment => {
-  // если доверенный домен и нет проблем с редиректами — принудительно GREEN
-  const forcedGreen = isTrusted && !redirectTruncated && redirectCount <= 10;
+  const hasMaliciousProvider = providerVerdicts.some((provider) => provider.verdict === 'malicious');
+  const forcedGreen = isTrusted && !hasMaliciousProvider && !redirectTruncated && redirectCount <= 10;
   const flag = redirectTruncated
     ? 'red'
     : calculateFlag(providerVerdicts, offlineScore, redirectCount);
@@ -281,9 +326,15 @@ const fetchRemoteAssessment = async (
   }
 
   try {
+    const clientToken = resolveClientToken();
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (clientToken) {
+      headers['X-Client-Token'] = clientToken;
+    }
+
     const response = await fetch(`${apiBase}/scan`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ url, config }),
     });
 
@@ -364,7 +415,16 @@ const loadFromStorage = async (url: string): Promise<CachedAssessment | undefine
   try {
     const raw = await AsyncStorage.getItem(`${STORAGE_PREFIX}${url}`);
     if (!raw) return undefined;
-    return JSON.parse(raw) as CachedAssessment;
+    const parsed = JSON.parse(raw) as CachedAssessment;
+    if (typeof parsed?.cachedAt !== 'number') {
+      await AsyncStorage.removeItem(`${STORAGE_PREFIX}${url}`);
+      return undefined;
+    }
+    if (Date.now() - parsed.cachedAt > STORAGE_TTL_MS) {
+      await AsyncStorage.removeItem(`${STORAGE_PREFIX}${url}`);
+      return undefined;
+    }
+    return parsed;
   } catch (error) {
     return undefined;
   }
@@ -372,12 +432,25 @@ const loadFromStorage = async (url: string): Promise<CachedAssessment | undefine
 
 const saveToStorage = async (url: string, assessment: RiskAssessment) => {
   try {
+    const cachedAt = Date.now();
+    const cacheKey = `${STORAGE_PREFIX}${url}`;
     await AsyncStorage.setItem(
-      `${STORAGE_PREFIX}${url}`,
-      JSON.stringify({ assessment, cachedAt: Date.now() }),
+      cacheKey,
+      JSON.stringify({ assessment, cachedAt }),
     );
+
+    const index = await loadStorageIndex();
+    const fresh = index.filter(
+      (entry) => entry.key !== url && cachedAt - entry.cachedAt <= STORAGE_TTL_MS,
+    );
+    const next = [{ key: url, cachedAt }, ...fresh];
+    const trimmed = next.slice(0, STORAGE_MAX_ENTRIES);
+    const overflow = next.slice(STORAGE_MAX_ENTRIES);
+    await AsyncStorage.setItem(STORAGE_INDEX_KEY, JSON.stringify(trimmed));
+    if (overflow.length) {
+      await AsyncStorage.multiRemove(overflow.map((entry) => `${STORAGE_PREFIX}${entry.key}`));
+    }
   } catch (error) {
-    // ignore
   }
 };
 
@@ -399,16 +472,20 @@ export const checkUrl = async (
   if (!options?.forceRefresh) {
     const cachedMemory = cache.get(normalized);
     if (cachedMemory) {
+      if (Date.now() - cachedMemory.cachedAt > STORAGE_TTL_MS) {
+        cache.delete(normalized);
+      } else {
       return {
         id: `${Date.now()}`,
         url: normalized,
         scannedAt: Date.now(),
         assessment: cachedMemory.assessment,
       };
+      }
     }
     const cachedStorage = await loadFromStorage(normalized);
     if (cachedStorage) {
-      cache.set(normalized, cachedStorage);
+      setMemoryCache(normalized, cachedStorage);
       return {
         id: `${Date.now()}`,
         url: normalized,
@@ -425,17 +502,57 @@ export const checkUrl = async (
   const offlineFindings = runOfflineHeuristics(normalized);
   const isTrusted = offlineFindings.some((f) => f.kind === 'whitelist');
   const hasBlocklist = offlineFindings.some((f) => f.kind === 'blocklist');
+  const mlFinding = offlineFindings.find((finding) => finding.kind === 'mlModel');
+  const mlPrediction = predictOfflineMlRisk(normalized);
+  const mlProbabilityFallback = mlPrediction.probability;
+  const mlProbability =
+    typeof mlFinding?.meta?.probability === 'number'
+      ? (mlFinding.meta.probability as number)
+      : mlProbabilityFallback;
+  const mlModelVersion =
+    typeof mlFinding?.meta?.modelVersion === 'string'
+      ? (mlFinding.meta.modelVersion as string)
+      : mlPrediction.modelVersion;
+  const mlReasons =
+    Array.isArray(mlFinding?.meta?.reasons) && mlFinding.meta.reasons.length
+      ? (mlFinding.meta.reasons.filter((item): item is string => typeof item === 'string') as string[])
+      : mlPrediction.reasons;
   const offlineScore = offlineFindings.reduce((sum, entry) => sum + entry.score, 0);
   const positiveReasons = offlineFindings.filter((f) => f.score < 0).map((f) => f.detail);
   const negativeReasons = offlineFindings.filter((f) => f.score >= 0).map((f) => f.detail);
+  const offlineVerdictByMl =
+    mlProbability >= 0.75 ? 'malicious' : mlProbability >= 0.47 ? 'suspicious' : 'clean';
 
   const offlineVerdict: ProviderVerdict = {
     provider: 'offline',
-    verdict: hasBlocklist || offlineScore >= 70 ? 'malicious' : offlineScore >= 40 ? 'suspicious' : 'clean',
+    verdict:
+      hasBlocklist || offlineScore >= 70 || offlineVerdictByMl === 'malicious'
+        ? 'malicious'
+        : offlineScore >= 40 || offlineVerdictByMl === 'suspicious'
+          ? 'suspicious'
+          : 'clean',
     score: clampScore(offlineScore),
-    reasons: offlineFindings.length
-      ? offlineFindings.map((f) => f.detail)
-      : ['Оффлайн проверка: угроз не обнаружено'],
+    reasons:
+      offlineFindings.length
+        ? [
+            ...offlineFindings.map((f) => f.detail),
+            ...(offlineVerdictByMl === 'malicious' || offlineVerdictByMl === 'suspicious'
+              ? mlReasons.map((reason) => `ML: ${reason}`)
+              : []),
+          ]
+        : ['Оффлайн проверка: угроз не обнаружено'],
+    details: {
+      mlProbability,
+      mlRiskPercent: Math.round(mlProbability * 100),
+      mlModelVersion: mlModelVersion ?? 'offline-lr-v1',
+      mlReasons,
+      localMatchType: hasBlocklist ? 'blocked' : isTrusted ? 'trusted' : 'none',
+      localMatchLabel: hasBlocklist
+        ? 'Сайт найден в локальной базе данных опасных сайтов'
+        : isTrusted
+          ? 'Домен найден в локальном списке доверенных'
+          : undefined,
+    },
   };
 
   const { providerVerdicts, redirectChain, redirectLimitHit, redirectTotal } = await fetchRemoteAssessment(
@@ -489,7 +606,7 @@ export const checkUrl = async (
   );
 
   assessment.offlineFindings = offlineFindings;
-  cache.set(normalized, { assessment, cachedAt: Date.now() });
+  setMemoryCache(normalized, { assessment, cachedAt: Date.now() });
   saveToStorage(normalized, assessment);
 
   return {

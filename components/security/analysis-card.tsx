@@ -1,6 +1,7 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
+import { MlSafetyGauge } from '@/components/security/ml-safety-gauge';
 import { RiskBadge } from '@/components/security/risk-badge';
 import { RedirectChain } from '@/components/security/redirect-chain';
 import { ProviderVerdicts } from '@/components/security/provider-verdicts';
@@ -20,6 +21,11 @@ export const AnalysisCard = ({ assessment }: Props) => {
   const accent = FlagColors[assessment.flag];
   const redirectChain = Array.isArray(assessment.redirectChain) ? assessment.redirectChain : [];
   const providerVerdicts = Array.isArray(assessment.providerVerdicts) ? assessment.providerVerdicts : [];
+  const offlineProvider = providerVerdicts.find((provider) => provider.provider === 'offline');
+  const mlRiskPercent =
+    offlineProvider && typeof offlineProvider.details?.mlRiskPercent === 'number'
+      ? (offlineProvider.details.mlRiskPercent as number)
+      : undefined;
   return (
     <View
       style={[
@@ -44,6 +50,8 @@ export const AnalysisCard = ({ assessment }: Props) => {
           <Text style={[styles.scoreText, { color: accent }]}>{assessment.score}</Text>
         </View>
       </View>
+
+      {typeof mlRiskPercent === 'number' ? <MlSafetyGauge mlRiskPercent={mlRiskPercent} /> : null}
 
       <Section title="Редиректы" dark={isDark}>
         <RedirectChain redirects={redirectChain} />

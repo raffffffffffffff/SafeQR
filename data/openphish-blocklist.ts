@@ -1,4 +1,3 @@
-// Subset of OpenPhish feed cached locally to strengthen offline detection.
 export const openPhishBlocklist = [
   'update-installer-info.com',
   'verify-login-auth.com',

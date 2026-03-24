@@ -12,15 +12,18 @@ node server.js
 - Ключи: `SAFE_BROWSING_API_KEY`, `VIRUSTOTAL_API_KEY`.
 
 ## Что делает
+- `GET /health` — health-check для облака.
 - `POST /scan` body: `{ url, config }`
   - Следует редиректам GET-запросами, максимум 30. Если больше — цепочка обрезается и на клиенте помечается RED.
   - SSRF‑защита: блокируются private/loopback/link‑local адреса и `localhost` (можно отключить через `ALLOW_PRIVATE_NETWORKS=true`).
   - Safe Browsing: `threatMatches:find`.
   - VirusTotal: `POST /api/v3/urls` + `GET /api/v3/analyses/{id}` (fallback: `GET /api/v3/urls/{base64url}`).
   - OpenPhish: использует локальный `openphish-cache.txt`, обновляемый по расписанию.
-  - `GET /openphish` возвращает локальный кеш (список URL) для оффлайн-режима клиента.
+- `GET /openphish` возвращает локальный кеш (список URL) для оффлайн-режима клиента.
   - Таймаут каждого запроса: 5s (`AbortController`).
   - Кеш SQLite (`proxy-cache.db`) на 30 минут.
+  - Опциональная защита API: `REQUIRE_CLIENT_TOKEN=true` + `CLIENT_TOKEN`.
+  - Rate limit: `RATE_LIMIT_MAX` запросов за `RATE_LIMIT_WINDOW_MS`.
 
 ## Настройки
 - Порт: `PORT` (по умолчанию 4000).
@@ -30,10 +33,12 @@ node server.js
 - `OPENPHISH_REQUEST_TIMEOUT_MS` — таймаут загрузки фида.
 - `OPENPHISH_REFRESH_RETRIES` — число попыток обновления.
 - `ALLOW_PRIVATE_NETWORKS=true` — отключает блокировку private/loopback адресов (для локальных тестов).
+- `REQUIRE_CLIENT_TOKEN=true` — включает обязательный токен.
+- `CLIENT_TOKEN=<secret>` — токен, который клиент передаёт в заголовке `X-Client-Token`.
+- `RATE_LIMIT_WINDOW_MS` и `RATE_LIMIT_MAX` — параметры ограничения частоты запросов.
 
 ## OpenPhish кеш
 - При старте сервер загружает `openphish-cache.txt` (если есть).
-- В фоне обновляет файл каждые 6 часов, чтобы не дергать feed на каждый запрос.
+- В фоне обновляет файл каждый час (или по `OPENPHISH_REFRESH_MS`), чтобы не дергать feed на каждый запрос.
 - Если кеш пустой, OpenPhish временно вернёт `error` до первой успешной загрузки.
-- Добавить rate limiting / auth токен для клиента.
-- Для продакшена добавить HTTPS/Reverse proxy и логирование.
+- Для продакшена рекомендуется HTTPS/Reverse proxy и централизованное логирование.

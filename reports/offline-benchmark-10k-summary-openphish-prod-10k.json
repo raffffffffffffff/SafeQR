@@ -1,0 +1,25 @@
+{
+  "generatedAt": "2026-03-01T16:53:01.668Z",
+  "total": 10000,
+  "malicious": 300,
+  "benign": 9700,
+  "confusion": {
+    "tp": 300,
+    "tn": 9578,
+    "fp": 122,
+    "fn": 0
+  },
+  "metrics": {
+    "accuracy": 0.9878,
+    "precision": 0.7109,
+    "recall": 1,
+    "f1": 0.831025,
+    "errorsPer100": 1.22
+  },
+  "benchmarkConfig": {
+    "sampleSize": 10000,
+    "maliciousRatio": 0.03,
+    "useOpenPhishCache": true,
+    "maliciousSource": "openphish"
+  }
+}

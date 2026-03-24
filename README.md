@@ -26,6 +26,7 @@
   - подозрительные TLD и IP‑URL;
   - слишком длинный URL, энтропия домена, подозрительные слова;
   - бренд‑спуфинг и анализ поддоменов;
+  - локальная ML‑модель (Logistic Regression), обученная на URL‑признаках;
   - локальный whitelist/blocklist.
 - Кеширование:
   - клиент: AsyncStorage (история, OpenPhish‑кеш);
@@ -39,6 +40,7 @@
 - Контекст: `providers/scan-context.tsx` (история сканов, настройки провайдеров).
 - Логика проверок: `services/check-service.ts` (нормализация URL, вызов backend, агрегация, кеш).
 - Оффлайн‑эвристика: `services/offline-heuristics.ts` (омоглифы, IDN, бренд‑спуфинг и др.).
+- Локальная ML‑модель: `services/offline-ml.ts` + `data/ml/offline-model.ts`.
 - Компоненты: `components/security/*` (карточки флагов, редиректов, провайдеров).
 
 ### Сервер (Node)
@@ -65,6 +67,7 @@
 - Node.js + Express для прокси‑сервера.
 - SQLite (node:sqlite) для кеша на backend.
 - Google Safe Browsing API, VirusTotal API, OpenPhish feed.
+- Локальная ML‑модель: Logistic Regression (оффлайн‑инференс на клиенте).
 
 ## Детальная логика проверки
 ### 1) Нормализация URL
@@ -78,6 +81,31 @@
 - бренд‑спуфинг;
 - локальные whitelist/blocklist;
 - OpenPhish‑кеш (скачан через backend и сохранён в AsyncStorage).
+- ML‑скоринг (локально на устройстве): модель оценивает вероятность фишинга по набору URL‑признаков.
+
+### 2.1) Локальная ML‑модель
+- Тип модели: Logistic Regression (выполняется полностью оффлайн на клиенте).
+- Где используется:
+  - `services/offline-ml.ts` — извлечение признаков + инференс;
+  - `data/ml/offline-model.ts` — веса/пороги обученной модели.
+- Какие признаки используются:
+  - длина URL/хоста/пути, число query‑параметров;
+  - энтропия хоста, доля цифр и дефисов;
+  - IP вместо домена, Punycode, смешение алфавитов, non‑ASCII;
+  - подозрительный TLD, ключевые слова, упоминание брендов;
+  - домен из публичного хостинга, сервис сокращения ссылок;
+  - web3/crypto‑приманки (`dapp`, `rpc`, `wallet`, `seed`, `mnemonic`);
+  - вероятностные паттерны случайных субдоменов и длинных token‑путей.
+- Как влияет на итог:
+  - высокий `p(phishing)` добавляет отдельную причину и повышает оффлайн‑скор;
+  - низкий `p(phishing)` при чистом URL может дать небольшой безопасный бонус.
+
+### 2.2) Датасет для обучения
+- Malicious:
+  - OpenPhish feed: `https://openphish.com/feed.txt`
+  - URLhaus URL feed: `https://urlhaus.abuse.ch/downloads/text/`
+- Benign:
+  - Cisco Umbrella Top 1M: `https://s3-us-west-1.amazonaws.com/umbrella-static/top-1m.csv.zip`
 
 ### 3) Внешние источники (через backend)
 - Safe Browsing — проверка по `threatMatches:find`.
@@ -134,15 +162,50 @@ npm install
 node server.js
 ```
 
+## Обучение локальной ML‑модели
+```bash
+npm run ml:train-offline
+```
+
+Что делает команда:
+- скачивает открытые malicious/benign фиды;
+- обучает Logistic Regression;
+- обновляет файл модели: `data/ml/offline-model.ts`;
+- сохраняет метрики обучения: `data/ml/offline-model-summary.json`.
+
+## Тестирование и бенчмарки
+```bash
+npm run test:offline-unit
+npm run test:offline-benchmark-10k
+npm run report:xlsx
+```
+
+Что создается:
+- `reports/offline-unit-report.json` — unit/smoke проверки оффлайн ядра;
+- `reports/offline-benchmark-10k-summary-*.json` — итоговые метрики;
+- `reports/offline-benchmark-10k-results-*.csv` — детальные результаты (Excel-ready).
+- `reports/SafeQR_Test_Report.xlsx` — презентационный отчет с графиками для жюри.
+
+Опциональные параметры бенчмарка:
+- `BENCHMARK_REPORT_TAG=<name>` — суффикс имени отчета;
+- `BENCHMARK_MALICIOUS_SOURCE=mixed|openphish|urlhaus`;
+- `BENCHMARK_SAMPLE_SIZE=10000`;
+- `BENCHMARK_MALICIOUS_RATIO=0.5`;
+- `BENCHMARK_USE_OPENPHISH_CACHE=true|false`.
+
 ## Переменные окружения
 `.env` в корне проекта:
 - `EXPO_PUBLIC_API_BASE_URL` — URL backend‑прокси (например, `http://192.168.1.10:4000`).
+- `EXPO_PUBLIC_CLIENT_TOKEN` — клиентский токен для backend (если на сервере включен `REQUIRE_CLIENT_TOKEN=true`).
 - `SAFE_BROWSING_API_KEY` — ключ Google Safe Browsing.
 - `VIRUSTOTAL_API_KEY` — ключ VirusTotal.
 - `ALLOW_PRIVATE_NETWORKS` — `true` чтобы разрешить проверку локальных IP/доменов (по умолчанию блокируется для защиты от SSRF).
 - `OPENPHISH_REFRESH_MS` — интервал обновления OpenPhish‑кеша (мс).
 - `OPENPHISH_REQUEST_TIMEOUT_MS` — таймаут загрузки OpenPhish‑фида (мс).
 - `OPENPHISH_REFRESH_RETRIES` — число попыток обновления OpenPhish.
+- `REQUIRE_CLIENT_TOKEN` — включает обязательный токен для `POST /scan` и `GET /openphish`.
+- `CLIENT_TOKEN` — секретный токен backend.
+- `RATE_LIMIT_WINDOW_MS`, `RATE_LIMIT_MAX` — лимит запросов к backend.
 
 ## Траблшутинг
 - Оффлайн OpenPhish не срабатывает:

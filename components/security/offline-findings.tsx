@@ -37,7 +37,11 @@ export const OfflineFindings = ({ findings }: Props) => {
           <Text style={[styles.detail, { color: isDark ? '#e5e7eb' : '#1f2937' }]}>
             {finding.detail}
           </Text>
-          <Text style={[styles.score, { color: isDark ? '#fca5a5' : '#ef4444' }]}>
+          <Text
+            style={[
+              styles.score,
+              { color: finding.score < 0 ? (isDark ? '#86efac' : '#16a34a') : isDark ? '#fca5a5' : '#ef4444' },
+            ]}>
             {finding.score > 0 ? '+' : ''}
             {finding.score}
           </Text>

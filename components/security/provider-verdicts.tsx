@@ -39,6 +39,14 @@ export const ProviderVerdicts = ({ providerVerdicts, redirectCount = 0, redirect
     <View style={styles.container}>
       {providerVerdicts.map((provider) => {
         const reasons = Array.isArray(provider.reasons) ? provider.reasons : [];
+        const mlRiskPercent =
+          provider.provider === 'offline' && typeof provider.details?.mlRiskPercent === 'number'
+            ? (provider.details.mlRiskPercent as number)
+            : undefined;
+        const localMatchLabel =
+          provider.provider === 'offline' && typeof provider.details?.localMatchLabel === 'string'
+            ? (provider.details.localMatchLabel as string)
+            : undefined;
         return (
           <Pressable
             key={provider.provider}
@@ -52,7 +60,7 @@ export const ProviderVerdicts = ({ providerVerdicts, redirectCount = 0, redirect
                 {providerNames[provider.provider]}
               </Text>
               <Text style={[styles.subtitle, { color: isDark ? '#cbd5e1' : '#4b5563' }]} numberOfLines={2}>
-                {reasons[0] ?? 'Нет данных'}
+                {localMatchLabel ?? (mlRiskPercent !== undefined ? `ML риск: ${mlRiskPercent}%` : reasons[0] ?? 'Нет данных')}
               </Text>
             </View>
             <View style={[styles.score, { borderColor: verdictColor(provider.verdict) }]}>

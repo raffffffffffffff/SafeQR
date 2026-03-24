@@ -8,22 +8,25 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import express from 'express';
 
-// Load env from backend/.env and fallback to project root .env
 loadEnv({ path: join(process.cwd(), '.env'), override: true });
 loadEnv({ path: join(process.cwd(), '..', '.env'), override: true });
 
 const SAFE_BROWSING_API_KEY = process.env.SAFE_BROWSING_API_KEY || '';
 const VIRUSTOTAL_API_KEY = process.env.VIRUSTOTAL_API_KEY || '';
 const PORT = process.env.PORT || 4000;
-const CACHE_TTL_MS = 1000 * 60 * 30; // 30 минут
+const CACHE_TTL_MS = 1000 * 60 * 30;
 const REDIRECT_LIMIT = 30;
 const REQUEST_TIMEOUT_MS = 5000;
 const REDIRECT_WALL_MS = 7000;
 const ALLOW_PRIVATE_NETWORKS = process.env.ALLOW_PRIVATE_NETWORKS === 'true';
+const REQUIRE_CLIENT_TOKEN = process.env.REQUIRE_CLIENT_TOKEN === 'true';
+const CLIENT_TOKEN = process.env.CLIENT_TOKEN || '';
+const RATE_LIMIT_WINDOW_MS = Number(process.env.RATE_LIMIT_WINDOW_MS) || 1000 * 60;
+const RATE_LIMIT_MAX = Number(process.env.RATE_LIMIT_MAX) || 60;
 const BASE_DIR = dirname(fileURLToPath(import.meta.url));
 const OPENPHISH_FEED_URL = 'https://openphish.com/feed.txt';
 const OPENPHISH_CACHE_PATH = join(BASE_DIR, 'openphish-cache.txt');
-const OPENPHISH_REFRESH_MS = Number(process.env.OPENPHISH_REFRESH_MS) || 1000 * 60 * 60; // 1 час
+const OPENPHISH_REFRESH_MS = Number(process.env.OPENPHISH_REFRESH_MS) || 1000 * 60 * 60;
 const OPENPHISH_REQUEST_TIMEOUT_MS = Number(process.env.OPENPHISH_REQUEST_TIMEOUT_MS) || 12000;
 const OPENPHISH_REFRESH_RETRIES = Number(process.env.OPENPHISH_REFRESH_RETRIES) || 2;
 
@@ -34,12 +37,14 @@ let openPhishEntries = [];
 let openPhishLastUpdated = 0;
 let openPhishUpdating = false;
 const hostSafetyCache = new Map();
+const rateLimitBuckets = new Map();
 
 const app = express();
+app.set('trust proxy', true);
 app.use(express.json());
 app.use((req, res, next) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Client-Token');
   if (req.method === 'OPTIONS') {
     return res.sendStatus(204);
   }
@@ -52,6 +57,58 @@ db.exec('CREATE TABLE IF NOT EXISTS cache (url TEXT PRIMARY KEY, payload TEXT, c
 console.log(
   `SafeQR proxy config: SafeBrowsing key ${SAFE_BROWSING_API_KEY ? 'present' : 'missing'}, VT key ${VIRUSTOTAL_API_KEY ? 'present' : 'missing'}, cache TTL ${CACHE_TTL_MS / 60000}m`,
 );
+
+const getRateLimitKey = (req) => {
+  const forwarded = req.headers['x-forwarded-for'];
+  if (typeof forwarded === 'string' && forwarded.trim()) {
+    return forwarded.split(',')[0].trim();
+  }
+  return req.ip || req.socket?.remoteAddress || 'unknown';
+};
+
+const authAndRateLimit = (req, res, next) => {
+  if (REQUIRE_CLIENT_TOKEN) {
+    if (!CLIENT_TOKEN) {
+      return res.status(500).json({ error: 'CLIENT_TOKEN is not configured' });
+    }
+    const token = req.headers['x-client-token'];
+    if (token !== CLIENT_TOKEN) {
+      return res.status(401).json({ error: 'Unauthorized' });
+    }
+  }
+
+  const now = Date.now();
+  if (rateLimitBuckets.size > 10000) {
+    for (const [key, bucket] of rateLimitBuckets.entries()) {
+      if (now > bucket.resetAt) {
+        rateLimitBuckets.delete(key);
+      }
+    }
+  }
+
+  const rateKey = getRateLimitKey(req);
+  const bucket = rateLimitBuckets.get(rateKey);
+  if (!bucket || now > bucket.resetAt) {
+    rateLimitBuckets.set(rateKey, {
+      count: 1,
+      resetAt: now + RATE_LIMIT_WINDOW_MS,
+    });
+    return next();
+  }
+
+  if (bucket.count >= RATE_LIMIT_MAX) {
+    const retryAfter = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
+    res.setHeader('Retry-After', String(retryAfter));
+    return res.status(429).json({
+      error: 'Too many requests',
+      retryAfter,
+    });
+  }
+
+  bucket.count += 1;
+  rateLimitBuckets.set(rateKey, bucket);
+  return next();
+};
 
 const saveCache = (url, payload) => {
   const stmt = db.prepare(
@@ -152,8 +209,7 @@ const isSafeTargetUrl = async (value) => {
     }
     const addresses = await resolveHostAddresses(hostname);
     if (!addresses.length) {
-      hostSafetyCache.set(hostname, false);
-      return false;
+      return true;
     }
     const safe = !addresses.some((addr) =>
       isIP(addr) === 4 ? isPrivateIpv4(addr) : isPrivateIpv6(addr),
@@ -273,9 +329,15 @@ const followRedirects = async (inputUrl) => {
     }
     seen.add(current);
 
-    const response = await withTimeout((signal) =>
-      fetch(current, { method: 'GET', redirect: 'manual', signal }),
-    );
+    let response;
+    try {
+      response = await withTimeout((signal) =>
+        fetch(current, { method: 'GET', redirect: 'manual', signal }),
+      );
+    } catch (error) {
+      chain.push({ url: current, status: 0 });
+      break;
+    }
     chain.push({ url: current, status: response.status });
     const location = response.headers.get('location');
     if (location && response.status >= 300 && response.status < 400) {
@@ -298,7 +360,6 @@ const callSafeBrowsing = async (url) => {
     return { provider: 'safeBrowsing', verdict: 'error', score: 0, reasons: ['API key missing'] };
   }
   try {
-    // Расширяем список вариантов URL: http/https и с хвостовым слэшем
     const entries = new Set();
     entries.add(url);
     try {
@@ -311,7 +372,6 @@ const callSafeBrowsing = async (url) => {
         entries.add(`http://${u.host}${u.pathname}${u.search}`);
       }
     } catch (e) {
-      // ignore parse errors
     }
 
     const body = {
@@ -411,10 +471,23 @@ const callVirusTotal = async (url) => {
       attributes.status === 'completed' ? 'Analysis completed' : `Analysis status: ${attributes.status ?? 'unknown'}`,
     ];
 
-    const topFindings = Object.entries(results)
-      .filter(([, value]) => value?.category && value.category !== 'undetected' && value.category !== 'harmless')
+    const detectedEntries = Object.entries(results).filter(
+      ([, value]) => value?.category && value.category !== 'undetected' && value.category !== 'harmless',
+    );
+    const topFindings = detectedEntries
       .slice(0, 8)
       .map(([engine, value]) => `${engine}: ${value.category}`);
+    const compactResults = Object.fromEntries(
+      detectedEntries.slice(0, 25).map(([engine, value]) => [
+        engine,
+        {
+          category: value?.category,
+          result: value?.result,
+          method: value?.method,
+          engine_name: value?.engine_name,
+        },
+      ]),
+    );
 
     return {
       provider: 'virusTotal',
@@ -423,7 +496,8 @@ const callVirusTotal = async (url) => {
       reasons: topFindings.length ? [...reasons, ...topFindings] : reasons,
       details: {
         stats,
-        results,
+        results: compactResults,
+        detectedCount: detectedEntries.length,
         status: attributes.status,
         url: attributes.url ?? url,
       },
@@ -486,7 +560,15 @@ const checkOpenPhish = async (url) => {
 
 const defaultConfig = { safeBrowsing: true, virusTotal: true, openPhish: true, offline: true };
 
-app.post('/scan', async (req, res) => {
+app.get('/health', (req, res) => {
+  res.json({
+    ok: true,
+    openPhishReady: openPhishEntries.length > 0,
+    openPhishUpdatedAt: openPhishLastUpdated,
+  });
+});
+
+app.post('/scan', authAndRateLimit, async (req, res) => {
   const url = req.body?.url;
   const config = { ...defaultConfig, ...(req.body?.config ?? {}) };
   if (!url) return res.status(400).json({ error: 'url is required' });
@@ -525,7 +607,7 @@ app.post('/scan', async (req, res) => {
   }
 });
 
-app.get('/openphish', async (req, res) => {
+app.get('/openphish', authAndRateLimit, async (req, res) => {
   if (isOpenPhishStale() && !openPhishUpdating) {
     await refreshOpenPhishCache();
   }

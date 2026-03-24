@@ -2,6 +2,7 @@ import { suspiciousTlds } from '@/constants/security';
 import { brandFingerprints } from '@/data/brand-fingerprints';
 import { blockedDomains, trustedDomains } from '@/data/trusted-domains';
 import { openPhishBlocklist } from '@/data/openphish-blocklist';
+import { offlineMlThresholds, predictOfflineMlRisk } from '@/services/offline-ml';
 import type { OfflineFinding } from '@/types/security';
 
 const homoglyphPairs: Record<string, string[]> = {
@@ -216,20 +217,117 @@ const countQueryParams = (url: string) => {
 };
 
 const lexicalKeywords = ['login', 'secure', 'verify', 'update', 'payment', 'confirm', 'account'];
+const strongKeywords = [
+  'signin',
+  'sign-in',
+  'sso',
+  'auth',
+  'verification',
+  'pay',
+  'billing',
+  'invoice',
+  'captcha',
+  'wallet',
+  'support',
+  'helpdesk',
+  'docusign',
+  'docu',
+  'clone',
+  'reward',
+  'prize',
+  'bonus',
+  'gift',
+  'dapp',
+  'dapps',
+  'rpc',
+  'walletconnect',
+  'connectwallet',
+  'seed',
+  'mnemonic',
+  'airdrop',
+  'freefire',
+];
+
+const suspiciousHostingDomains = [
+  'vercel.app',
+  'netlify.app',
+  'github.io',
+  'weebly.com',
+  'weeblysite.com',
+  'wixsite.com',
+  'blogspot.com',
+  'blogspot.ru',
+  'godaddysites.com',
+  'webflow.io',
+  'framer.app',
+  'onrender.com',
+  'trycloudflare.com',
+  'r2.dev',
+  'duckdns.org',
+  'hopto.org',
+  'serv00.net',
+  'ipfs.io',
+  'infura-ipfs.io',
+  'mybluehost.me',
+  'biz.id',
+  'webcindario.com',
+  'square.site',
+  'flow.page',
+  'edgeone.dev',
+  'zeabur.app',
+  'cdn.bubble.io',
+  'pages.dev',
+];
+
+const shortenerDomains = ['qrco.de', 'is.gd', 'go.ly', 'bit.ly', 'tinyurl.com', 'cutt.ly', 'e.vg'];
+
+const knownInfraBrandDomains = new Set([
+  'amazonaws.com',
+  'amazonvideo.com',
+  'office.net',
+  'fbcdn.net',
+  'whatsapp.net',
+  'apple-dns.net',
+  'akadns.net',
+  'yandex.net',
+]);
+
+const findMatchingDomain = (hostname: string, list: string[]) =>
+  list.find((domain) => hostname === domain || hostname.endsWith(`.${domain}`));
+
+const containsStrongKeyword = (value: string) => strongKeywords.some((keyword) => value.includes(keyword));
+
+const containsBrandKeyword = (value: string) => {
+  for (const [brandKey, meta] of Object.entries(brandFingerprints)) {
+    if (value.includes(brandKey)) return true;
+    if (meta.aliases.some((alias) => value.includes(alias))) return true;
+  }
+  return false;
+};
 
 const containsBrandMismatch = (hostname: string, registrable: string, path: string) => {
   const findings: OfflineFinding[] = [];
   const lowerHost = hostname.toLowerCase();
   const lowerPath = path.toLowerCase();
+  const { baseLabel } = getRegistrableInfo(registrable);
 
   Object.entries(brandFingerprints).forEach(([brandKey, meta]) => {
+    const { baseLabel: brandLabel } = getRegistrableInfo(meta.primary.toLowerCase());
+    if (knownInfraBrandDomains.has(registrable)) return;
+    if (brandLabel && baseLabel === brandLabel) return;
+    if (
+      baseLabel.includes(brandKey) &&
+      /(aws|cdn|video|img|static|edge|dns|cloud|office|fbcdn|akadns)/.test(baseLabel)
+    ) {
+      return;
+    }
     const hintMatch =
       lowerHost.includes(brandKey) ||
       meta.aliases.some((alias) => lowerHost.includes(alias) || lowerPath.includes(alias));
     if (hintMatch && registrable !== meta.primary) {
       findings.push({
         kind: 'brand',
-        detail: `Упоминание бренда "${brandKey}" при домене ${registrable}`,
+        detail: `Использование названия "${brandKey}" в стороннем домене ${registrable}`,
         score: 30,
       });
     }
@@ -251,13 +349,17 @@ const detectBrandSpoof = (hostname: string, registrable: string, baseLabel: stri
     if (registrable === brandRegistrable) return;
 
     const normalizedBrand = buildBrandSkeleton(brandLabel);
+    if (Math.abs(normalizedBase.length - normalizedBrand.length) > 1) return;
+    if (normalizedBase[0] !== normalizedBrand[0]) return;
+    if (normalizedBase[normalizedBase.length - 1] !== normalizedBrand[normalizedBrand.length - 1]) return;
     const distance = levenshteinDistance(normalizedBase, normalizedBrand, 1);
     const looksLike = normalizedBase === normalizedBrand || distance <= 1;
+    if (normalizedBase === normalizedBrand) return;
 
     if (looksLike) {
       findings.push({
         kind: 'brand',
-        detail: `Похоже на бренд "${brandKey}" (возможная подмена ${baseLabel} → ${brandLabel})`,
+        detail: `Возможная подмена домена: ${brandLabel} → ${baseLabel}`,
         score: 30,
       });
     }
@@ -301,7 +403,41 @@ export const runOfflineHeuristics = (url: string): OfflineFinding[] => {
       detail: 'Домен найден в локальном списке доверенных',
       score: -20,
     });
+    return findings;
   }
+
+  const lowerUrl = url.toLowerCase();
+  const hostingBase = findMatchingDomain(hostname, suspiciousHostingDomains);
+  const shortenerBase = findMatchingDomain(hostname, shortenerDomains);
+  const hasStrongKeyword = containsStrongKeyword(lowerUrl);
+  const hasBrandKeyword = containsBrandKeyword(lowerUrl);
+
+  if (shortenerBase) {
+    findings.push({
+      kind: 'shortener',
+      detail: `Сервис сокращения ссылок (${shortenerBase})`,
+      score: 12,
+    });
+  }
+
+  if (hostingBase) {
+    const score = hasBrandKeyword || hasStrongKeyword ? 22 : 10;
+    findings.push({
+      kind: 'hosting',
+      detail:
+        hasBrandKeyword || hasStrongKeyword
+          ? `Подозрительная страница на публичном хостинге (${hostingBase})`
+          : `Сайт размещен на публичном хостинге (${hostingBase})`,
+      score,
+    });
+  }
+
+  const hasNonAscii = containsNonAscii(hostname);
+  const usesPunycode = hostname.includes('xn--');
+  const hasCyr = hasCyrillic(hostname);
+  const hasLat = hasLatin(hostname);
+  const hasGr = hasGreek(hostname);
+  const usesMixedScript = (hasLat && (hasCyr || hasGr)) || (hasCyr && hasGr);
 
   const tld = registrable.split('.').pop();
   if (tld && suspiciousTlds.includes(tld) && !trustedDomains.includes(registrable)) {
@@ -312,18 +448,7 @@ export const runOfflineHeuristics = (url: string): OfflineFinding[] => {
     });
   }
 
-  if (containsNonAscii(hostname)) {
-    findings.push({
-      kind: 'homoglyph',
-      detail: 'Обнаружены не-ASCII символы в домене',
-      score: 20,
-    });
-  }
-
-  if (
-    (hasLatin(hostname) && (hasCyrillic(hostname) || hasGreek(hostname))) ||
-    (hasCyrillic(hostname) && hasGreek(hostname))
-  ) {
+  if (usesMixedScript) {
     findings.push({
       kind: 'mixedScript',
       detail: 'Смешаны разные алфавиты (латиница/кириллица/греческий)',
@@ -331,7 +456,7 @@ export const runOfflineHeuristics = (url: string): OfflineFinding[] => {
     });
   }
 
-  if (hostname.includes('xn--')) {
+  if (usesPunycode) {
     findings.push({
       kind: 'punycode',
       detail: 'Punycode (xn--) в домене',
@@ -340,27 +465,14 @@ export const runOfflineHeuristics = (url: string): OfflineFinding[] => {
   }
 
   const skeleton = buildSkeleton(hostname);
-  if (skeleton !== hostname) {
+  const skeletonDiffers = skeleton !== hostname;
+  if (skeletonDiffers && (hasNonAscii || usesMixedScript || usesPunycode)) {
     findings.push({
-      kind: 'anomaly',
-      detail: `Скелет домена (UTS #39) отличается: ${skeleton}`,
-      score: 12,
+      kind: 'homoglyph',
+      detail: 'Похожие символы в домене (возможная подмена)',
+      score: 18,
     });
   }
-
-  const glyphHits = new Set<string>();
-  Object.entries(homoglyphPairs).forEach(([plain, lookalikes]) => {
-    lookalikes.forEach((glyph) => {
-      if (hostname.includes(glyph) && glyphHits.size < 4) {
-        glyphHits.add(glyph);
-        findings.push({
-          kind: 'homoglyph',
-          detail: `Омоглиф "${glyph}" вместо "${plain}"`,
-          score: 15,
-        });
-      }
-    });
-  });
 
   if (isIp(hostname)) {
     findings.push({
@@ -371,24 +483,32 @@ export const runOfflineHeuristics = (url: string): OfflineFinding[] => {
   }
 
   const parts = hostname.split('.').filter(Boolean);
-  if (parts.length > 4) {
+  if (parts.length > 5) {
     findings.push({
       kind: 'subdomain',
       detail: 'Слишком длинная цепочка поддоменов',
-      score: 12,
+      score: 8,
     });
   }
 
-  const lowerUrl = url.toLowerCase();
   if (!trustedDomains.includes(registrable)) {
-    lexicalKeywords.forEach((keyword) => {
-      if (lowerUrl.includes(keyword)) {
-        findings.push({
-          kind: 'keyword',
-          detail: `Подозрительное слово в URL: "${keyword}"`,
-          score: 12,
-        });
-      }
+    const strongMatches = strongKeywords.filter((keyword) => lowerUrl.includes(keyword));
+    const mildMatches = lexicalKeywords.filter(
+      (keyword) => lowerUrl.includes(keyword) && !strongMatches.includes(keyword),
+    );
+    strongMatches.forEach((keyword) => {
+      findings.push({
+        kind: 'keyword',
+        detail: `Подозрительное слово в URL: "${keyword}"`,
+        score: 18,
+      });
+    });
+    mildMatches.forEach((keyword) => {
+      findings.push({
+        kind: 'keyword',
+        detail: `Подозрительное слово в URL: "${keyword}"`,
+        score: 12,
+      });
     });
   }
 
@@ -422,6 +542,45 @@ export const runOfflineHeuristics = (url: string): OfflineFinding[] => {
       detail: `Высокая энтропия домена (H=${entropy.toFixed(2)})`,
       score: 18,
     });
+  }
+
+  const hasLocalBlocklistHit = findings.some((entry) => entry.kind === 'blocklist');
+  if (!hasLocalBlocklistHit) {
+    const ml = predictOfflineMlRisk(url);
+    if (ml.probability >= offlineMlThresholds.red) {
+      findings.push({
+        kind: 'mlModel',
+        detail: `ML-модель (оффлайн): высокий риск фишинга (${Math.round(ml.probability * 100)}%)`,
+        score: 55,
+        meta: {
+          probability: ml.probability,
+          modelVersion: ml.modelVersion,
+          reasons: ml.reasons,
+        },
+      });
+    } else if (ml.probability >= offlineMlThresholds.yellow) {
+      findings.push({
+        kind: 'mlModel',
+        detail: `ML-модель (оффлайн): обнаружены подозрительные паттерны (${Math.round(ml.probability * 100)}%)`,
+        score: 28,
+        meta: {
+          probability: ml.probability,
+          modelVersion: ml.modelVersion,
+          reasons: ml.reasons,
+        },
+      });
+    } else if (ml.probability <= offlineMlThresholds.green && findings.length === 0) {
+      findings.push({
+        kind: 'mlModel',
+        detail: `ML-модель (оффлайн): явных признаков угроз не обнаружено (${Math.round(ml.probability * 100)}%)`,
+        score: -10,
+        meta: {
+          probability: ml.probability,
+          modelVersion: ml.modelVersion,
+          reasons: ml.reasons,
+        },
+      });
+    }
   }
 
   return findings;

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { RiskBadge } from '@/components/security/risk-badge';
@@ -9,15 +9,8 @@ import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useScanContext } from '@/providers/scan-context';
 import { useThemeMode } from '@/providers/theme-context';
 
-const providerLabels = {
-  safeBrowsing: 'Google Safe Browsing',
-  virusTotal: 'VirusTotal',
-  openPhish: 'OpenPhish',
-  offline: 'Оффлайн проверка',
-} as const;
-
 export default function InsightsScreen() {
-  const { history, clearHistory, providerConfig, updateProviderConfig } = useScanContext();
+  const { history, clearHistory } = useScanContext();
   const { mode, setMode } = useThemeMode();
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
@@ -35,9 +28,6 @@ export default function InsightsScreen() {
       <ScrollView contentContainerStyle={[styles.container, { backgroundColor: palette.bg }]}>
         <View style={[styles.header, styles.maxWidth]}>
           <Text style={[styles.title, { color: palette.text }]}>Настройки</Text>
-          <Text style={[styles.subtitle, { color: palette.muted }]}>
-            Управляй провайдерами, смотри историю проверок, включай оффлайн-модуль.
-          </Text>
         </View>
 
         <View
@@ -86,38 +76,6 @@ export default function InsightsScreen() {
             { backgroundColor: palette.card, borderColor: palette.border },
           ]}>
           <View style={styles.cardHeader}>
-            <Text style={[styles.cardTitle, { color: palette.text }]}>Источники</Text>
-            <Text style={[styles.cardSubtitle, { color: palette.muted }]}>
-              Можно отключить, чтобы экономить лимиты API
-            </Text>
-          </View>
-          {Object.entries(providerLabels).map(([key, label]) => (
-            <View key={key} style={styles.row}>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.label, { color: palette.text }]}>{label}</Text>
-                <Text style={[styles.muted, { color: palette.muted }]}>
-                  {key === 'offline'
-                    ? 'Омоглифы, подозрительные TLD, локальный whitelist'
-                    : 'Запрос через backend-прокси (API ключи не на клиенте)'}
-                </Text>
-              </View>
-              <Switch
-                value={providerConfig[key as keyof typeof providerLabels]}
-                onValueChange={(value) =>
-                  updateProviderConfig({ [key]: value } as Record<string, boolean>)
-                }
-              />
-            </View>
-          ))}
-        </View>
-
-        <View
-          style={[
-            styles.card,
-            styles.maxWidth,
-            { backgroundColor: palette.card, borderColor: palette.border },
-          ]}>
-          <View style={styles.cardHeader}>
             <Text style={[styles.cardTitle, { color: palette.text }]}>История</Text>
             <Pressable style={styles.clearButton} onPress={clearHistory}>
               <Text style={styles.clearText}>Очистить</Text>
@@ -148,13 +106,13 @@ export default function InsightsScreen() {
             styles.maxWidth,
             { backgroundColor: palette.card, borderColor: palette.border },
           ]}>
-          <Text style={[styles.cardTitle, { color: palette.text }]}>Политики</Text>
-          <Text style={[styles.bullet, { color: palette.text }]}>• RED: блокируем переход, показываем причину</Text>
-          <Text style={[styles.bullet, { color: palette.text }]}>• YELLOW: спрашиваем подтверждение</Text>
-          <Text style={[styles.bullet, { color: palette.text }]}>• GREEN: можно переходить</Text>
+          <Text style={[styles.cardTitle, { color: palette.text }]}>Что такое SafeQR</Text>
           <Text style={[styles.muted, { color: palette.muted }]}>
-            API ключи: держим только на backend (FastAPI/Node). Клиент шлет URL в прокси, а результат
-            кешируется.
+            SafeQR — это безопасный сканер QR‑кодов. Он проверяет ссылку перед переходом, показывает
+            цепочку редиректов и предупреждает о подозрительных признаках.
+          </Text>
+          <Text style={[styles.muted, { color: palette.muted }]}>
+            Чем выше итоговый score, тем потенциально опаснее сайт.
           </Text>
         </View>
       </ScrollView>

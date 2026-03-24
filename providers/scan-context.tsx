@@ -17,9 +17,16 @@ const ScanContext = createContext<ScanContextValue | undefined>(undefined);
 export const ScanProvider = ({ children }: { children: React.ReactNode }) => {
   const [history, setHistory] = useState<ScanRecord[]>([]);
   const [providerConfig, setProviderConfig] = useState<ProviderConfig>(defaultProviderConfig);
+  const DUPLICATE_WINDOW_MS = 10000;
 
   const addRecord = (record: ScanRecord) => {
-    setHistory((prev) => [record, ...prev].slice(0, 30));
+    setHistory((prev) => {
+      const last = prev[0];
+      if (last && last.url === record.url && Math.abs(record.scannedAt - last.scannedAt) < DUPLICATE_WINDOW_MS) {
+        return prev;
+      }
+      return [record, ...prev].slice(0, 30);
+    });
   };
 
   const clearHistory = () => setHistory([]);

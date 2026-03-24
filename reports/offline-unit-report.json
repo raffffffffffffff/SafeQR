@@ -1,0 +1,611 @@
+{
+  "summary": {
+    "total": 27,
+    "passed": 27,
+    "failed": 0,
+    "passRate": 100,
+    "generatedAt": "2026-03-14T15:52:05.741Z"
+  },
+  "results": [
+    {
+      "name": "phish-pages-dev-dapp",
+      "url": "https://dappsapinodehub.pages.dev/",
+      "expected": "malicious_like",
+      "minMlProb": 0.8,
+      "passed": true,
+      "failures": [],
+      "verdict": "malicious",
+      "score": 158,
+      "mlProbability": 0.86,
+      "kinds": [
+        "blocklist",
+        "hosting",
+        "keyword",
+        "keyword"
+      ],
+      "reasons": [
+        "Сайт найден в локальной базе данных опасных сайтов",
+        "Подозрительная страница на публичном хостинге (pages.dev)",
+        "Подозрительное слово в URL: \"dapp\"",
+        "Подозрительное слово в URL: \"dapps\""
+      ]
+    },
+    {
+      "name": "phish-sbs-random-subdomain",
+      "url": "https://ol-xpaczka.pidorasfhdsj234.sbs/lk/ipko/31040635/",
+      "expected": "malicious_like",
+      "minMlProb": 0.75,
+      "passed": true,
+      "failures": [],
+      "verdict": "malicious",
+      "score": 70,
+      "mlProbability": 0.78,
+      "kinds": [
+        "suspiciousTld",
+        "mlModel"
+      ],
+      "reasons": [
+        "Подозрительная зона .sbs",
+        "ML-модель (оффлайн): высокий риск фишинга (78%)"
+      ]
+    },
+    {
+      "name": "phish-freefire-sbs",
+      "url": "http://configfreefire.sbs",
+      "expected": "malicious_like",
+      "minMlProb": 0.75,
+      "passed": true,
+      "failures": [],
+      "verdict": "malicious",
+      "score": 88,
+      "mlProbability": 0.8,
+      "kinds": [
+        "suspiciousTld",
+        "keyword",
+        "mlModel"
+      ],
+      "reasons": [
+        "Подозрительная зона .sbs",
+        "Подозрительное слово в URL: \"freefire\"",
+        "ML-модель (оффлайн): высокий риск фишинга (80%)"
+      ]
+    },
+    {
+      "name": "phish-rpc-pages-dev",
+      "url": "https://rpcsecuredappn.pages.dev/",
+      "expected": "malicious_like",
+      "minMlProb": 0.8,
+      "requiredKinds": [
+        "mlModel",
+        "hosting"
+      ],
+      "passed": true,
+      "failures": [],
+      "verdict": "malicious",
+      "score": 125,
+      "mlProbability": 0.86,
+      "kinds": [
+        "hosting",
+        "keyword",
+        "keyword",
+        "keyword",
+        "mlModel"
+      ],
+      "reasons": [
+        "Подозрительная страница на публичном хостинге (pages.dev)",
+        "Подозрительное слово в URL: \"dapp\"",
+        "Подозрительное слово в URL: \"rpc\"",
+        "Подозрительное слово в URL: \"secure\"",
+        "ML-модель (оффлайн): высокий риск фишинга (86%)"
+      ]
+    },
+    {
+      "name": "phish-control-pages-dev",
+      "url": "https://controlossss.pages.dev/",
+      "expected": "suspicious_like",
+      "minMlProb": 0.55,
+      "requiredKinds": [
+        "mlModel",
+        "hosting"
+      ],
+      "passed": true,
+      "failures": [],
+      "verdict": "suspicious",
+      "score": 38,
+      "mlProbability": 0.58,
+      "kinds": [
+        "hosting",
+        "mlModel"
+      ],
+      "reasons": [
+        "Сайт размещен на публичном хостинге (pages.dev)",
+        "ML-модель (оффлайн): обнаружены подозрительные паттерны (58%)"
+      ]
+    },
+    {
+      "name": "phish-ip-login",
+      "url": "http://185.199.110.153/login",
+      "expected": "suspicious_like",
+      "requiredKinds": [
+        "ipAddress"
+      ],
+      "passed": true,
+      "failures": [],
+      "verdict": "malicious",
+      "score": 102,
+      "mlProbability": 0.9578,
+      "kinds": [
+        "ipAddress",
+        "keyword",
+        "mlModel"
+      ],
+      "reasons": [
+        "Используется IP вместо домена",
+        "Подозрительное слово в URL: \"login\"",
+        "ML-модель (оффлайн): высокий риск фишинга (96%)"
+      ]
+    },
+    {
+      "name": "phish-shortener",
+      "url": "https://qrco.de/bgTOAF",
+      "expected": "benign_like",
+      "requiredKinds": [
+        "shortener"
+      ],
+      "maxMlProb": 0.55,
+      "passed": true,
+      "failures": [],
+      "verdict": "clean",
+      "score": 12,
+      "mlProbability": 0.2495,
+      "kinds": [
+        "shortener"
+      ],
+      "reasons": [
+        "Сервис сокращения ссылок (qrco.de)"
+      ]
+    },
+    {
+      "name": "phish-web3-rpc",
+      "url": "https://wallet-rpc-connect.pages.dev/connect",
+      "expected": "malicious_like",
+      "minMlProb": 0.75,
+      "requiredKinds": [
+        "mlModel",
+        "hosting"
+      ],
+      "passed": true,
+      "failures": [],
+      "verdict": "malicious",
+      "score": 113,
+      "mlProbability": 0.86,
+      "kinds": [
+        "hosting",
+        "keyword",
+        "keyword",
+        "mlModel"
+      ],
+      "reasons": [
+        "Подозрительная страница на публичном хостинге (pages.dev)",
+        "Подозрительное слово в URL: \"wallet\"",
+        "Подозрительное слово в URL: \"rpc\"",
+        "ML-модель (оффлайн): высокий риск фишинга (86%)"
+      ]
+    },
+    {
+      "name": "phish-punycode",
+      "url": "https://xn--80ak6aa92e.com/login",
+      "expected": "suspicious_like",
+      "requiredKinds": [
+        "punycode"
+      ],
+      "passed": true,
+      "failures": [],
+      "verdict": "suspicious",
+      "score": 65,
+      "mlProbability": 0.302,
+      "kinds": [
+        "punycode",
+        "homoglyph",
+        "keyword"
+      ],
+      "reasons": [
+        "Punycode (xn--) в домене",
+        "Похожие символы в домене (возможная подмена)",
+        "Подозрительное слово в URL: \"login\""
+      ]
+    },
+    {
+      "name": "phish-mixed-script",
+      "url": "https://gооgle.com",
+      "expected": "suspicious_like",
+      "requiredKinds": [
+        "punycode",
+        "homoglyph"
+      ],
+      "passed": true,
+      "failures": [],
+      "verdict": "suspicious",
+      "score": 53,
+      "mlProbability": 0.2518,
+      "kinds": [
+        "punycode",
+        "homoglyph"
+      ],
+      "reasons": [
+        "Punycode (xn--) в домене",
+        "Похожие символы в домене (возможная подмена)"
+      ]
+    },
+    {
+      "name": "phish-openphish-host-hit",
+      "url": "https://dappsapinodehub.pages.dev/path/new",
+      "expected": "malicious_like",
+      "minMlProb": 0.8,
+      "requiredKinds": [
+        "blocklist"
+      ],
+      "passed": true,
+      "failures": [],
+      "verdict": "malicious",
+      "score": 158,
+      "mlProbability": 0.86,
+      "kinds": [
+        "blocklist",
+        "hosting",
+        "keyword",
+        "keyword"
+      ],
+      "reasons": [
+        "Сайт найден в локальной базе данных опасных сайтов",
+        "Подозрительная страница на публичном хостинге (pages.dev)",
+        "Подозрительное слово в URL: \"dapp\"",
+        "Подозрительное слово в URL: \"dapps\""
+      ]
+    },
+    {
+      "name": "suspicious-long-query",
+      "url": "https://example.com/login?token=aaaaaaaaaaaaaaaaaaaa&session=bbbbbbbbbbbbbbbbbbbb&ref=cccccccccccccccccccc&step=dddddddddddddddddddd&uid=eeeeeeeeeeeeeeeeeeee&next=ffffffffffffffffffff",
+      "expected": "benign_like",
+      "requiredKinds": [
+        "parameters",
+        "keyword"
+      ],
+      "maxMlProb": 0.6,
+      "passed": true,
+      "failures": [],
+      "verdict": "clean",
+      "score": 26,
+      "mlProbability": 0.2535,
+      "kinds": [
+        "keyword",
+        "length",
+        "parameters"
+      ],
+      "reasons": [
+        "Подозрительное слово в URL: \"login\"",
+        "Очень длинный URL (>120 символов)",
+        "Много query-параметров (6)"
+      ]
+    },
+    {
+      "name": "benign-google",
+      "url": "https://google.com",
+      "expected": "benign_like",
+      "maxMlProb": 0.6,
+      "requiredKinds": [
+        "whitelist"
+      ],
+      "forbiddenKinds": [
+        "blocklist"
+      ],
+      "passed": true,
+      "failures": [],
+      "verdict": "clean",
+      "score": -20,
+      "mlProbability": 0.2043,
+      "kinds": [
+        "whitelist"
+      ],
+      "reasons": [
+        "Домен найден в локальном списке доверенных"
+      ]
+    },
+    {
+      "name": "benign-openai",
+      "url": "https://openai.com",
+      "expected": "benign_like",
+      "maxMlProb": 0.65,
+      "requiredKinds": [
+        "whitelist"
+      ],
+      "forbiddenKinds": [
+        "blocklist"
+      ],
+      "passed": true,
+      "failures": [],
+      "verdict": "clean",
+      "score": -20,
+      "mlProbability": 0.2317,
+      "kinds": [
+        "whitelist"
+      ],
+      "reasons": [
+        "Домен найден в локальном списке доверенных"
+      ]
+    },
+    {
+      "name": "benign-tbank",
+      "url": "https://tbank.ru",
+      "expected": "benign_like",
+      "maxMlProb": 0.6,
+      "requiredKinds": [
+        "whitelist"
+      ],
+      "forbiddenKinds": [
+        "blocklist"
+      ],
+      "passed": true,
+      "failures": [],
+      "verdict": "clean",
+      "score": -20,
+      "mlProbability": 0.1951,
+      "kinds": [
+        "whitelist"
+      ],
+      "reasons": [
+        "Домен найден в локальном списке доверенных"
+      ]
+    },
+    {
+      "name": "benign-sber",
+      "url": "https://sberbank.ru",
+      "expected": "benign_like",
+      "maxMlProb": 0.65,
+      "requiredKinds": [
+        "whitelist"
+      ],
+      "forbiddenKinds": [
+        "blocklist"
+      ],
+      "passed": true,
+      "failures": [],
+      "verdict": "clean",
+      "score": -20,
+      "mlProbability": 0.1907,
+      "kinds": [
+        "whitelist"
+      ],
+      "reasons": [
+        "Домен найден в локальном списке доверенных"
+      ]
+    },
+    {
+      "name": "benign-github",
+      "url": "https://github.com",
+      "expected": "benign_like",
+      "maxMlProb": 0.7,
+      "requiredKinds": [
+        "whitelist"
+      ],
+      "forbiddenKinds": [
+        "blocklist"
+      ],
+      "passed": true,
+      "failures": [],
+      "verdict": "clean",
+      "score": -20,
+      "mlProbability": 0.2252,
+      "kinds": [
+        "whitelist"
+      ],
+      "reasons": [
+        "Домен найден в локальном списке доверенных"
+      ]
+    },
+    {
+      "name": "benign-amazonaws",
+      "url": "https://s3.amazonaws.com",
+      "expected": "benign_like",
+      "maxMlProb": 0.75,
+      "forbiddenKinds": [
+        "blocklist"
+      ],
+      "passed": true,
+      "failures": [],
+      "verdict": "clean",
+      "score": 0,
+      "mlProbability": 0.2009,
+      "kinds": [],
+      "reasons": []
+    },
+    {
+      "name": "benign-office-net",
+      "url": "https://login.office.net",
+      "expected": "benign_like",
+      "maxMlProb": 0.75,
+      "forbiddenKinds": [
+        "blocklist"
+      ],
+      "passed": true,
+      "failures": [],
+      "verdict": "clean",
+      "score": 12,
+      "mlProbability": 0.172,
+      "kinds": [
+        "keyword"
+      ],
+      "reasons": [
+        "Подозрительное слово в URL: \"login\""
+      ]
+    },
+    {
+      "name": "benign-fbcdn",
+      "url": "https://video.xx.fbcdn.net",
+      "expected": "benign_like",
+      "maxMlProb": 0.75,
+      "forbiddenKinds": [
+        "blocklist"
+      ],
+      "passed": true,
+      "failures": [],
+      "verdict": "clean",
+      "score": 0,
+      "mlProbability": 0.2083,
+      "kinds": [],
+      "reasons": []
+    },
+    {
+      "name": "benign-whatsapp-net",
+      "url": "https://mmg.whatsapp.net",
+      "expected": "benign_like",
+      "maxMlProb": 0.75,
+      "forbiddenKinds": [
+        "blocklist"
+      ],
+      "passed": true,
+      "failures": [],
+      "verdict": "clean",
+      "score": -10,
+      "mlProbability": 0.1769,
+      "kinds": [
+        "mlModel"
+      ],
+      "reasons": [
+        "ML-модель (оффлайн): явных признаков угроз не обнаружено (18%)"
+      ]
+    },
+    {
+      "name": "benign-cloudflare",
+      "url": "https://developers.cloudflare.com",
+      "expected": "benign_like",
+      "maxMlProb": 0.75,
+      "forbiddenKinds": [
+        "blocklist"
+      ],
+      "passed": true,
+      "failures": [],
+      "verdict": "clean",
+      "score": -20,
+      "mlProbability": 0.203,
+      "kinds": [
+        "whitelist"
+      ],
+      "reasons": [
+        "Домен найден в локальном списке доверенных"
+      ]
+    },
+    {
+      "name": "benign-medium-url",
+      "url": "https://openai.com/research",
+      "expected": "benign_like",
+      "maxMlProb": 0.7,
+      "forbiddenKinds": [
+        "blocklist"
+      ],
+      "passed": true,
+      "failures": [],
+      "verdict": "clean",
+      "score": -20,
+      "mlProbability": 0.2386,
+      "kinds": [
+        "whitelist"
+      ],
+      "reasons": [
+        "Домен найден в локальном списке доверенных"
+      ]
+    },
+    {
+      "name": "benign-yandex",
+      "url": "https://yandex.ru",
+      "expected": "benign_like",
+      "maxMlProb": 0.7,
+      "requiredKinds": [
+        "whitelist"
+      ],
+      "forbiddenKinds": [
+        "blocklist"
+      ],
+      "passed": true,
+      "failures": [],
+      "verdict": "clean",
+      "score": -20,
+      "mlProbability": 0.1897,
+      "kinds": [
+        "whitelist"
+      ],
+      "reasons": [
+        "Домен найден в локальном списке доверенных"
+      ]
+    },
+    {
+      "name": "benign-vk",
+      "url": "https://vk.com",
+      "expected": "benign_like",
+      "maxMlProb": 0.7,
+      "requiredKinds": [
+        "whitelist"
+      ],
+      "forbiddenKinds": [
+        "blocklist"
+      ],
+      "passed": true,
+      "failures": [],
+      "verdict": "clean",
+      "score": -20,
+      "mlProbability": 0.2085,
+      "kinds": [
+        "whitelist"
+      ],
+      "reasons": [
+        "Домен найден в локальном списке доверенных"
+      ]
+    },
+    {
+      "name": "suspicious-brand-on-third-party",
+      "url": "https://secure-google-login.verification-center.net",
+      "expected": "suspicious_like",
+      "requiredKinds": [
+        "brand",
+        "keyword"
+      ],
+      "passed": true,
+      "failures": [],
+      "verdict": "malicious",
+      "score": 72,
+      "mlProbability": 0.145,
+      "kinds": [
+        "keyword",
+        "keyword",
+        "keyword",
+        "brand"
+      ],
+      "reasons": [
+        "Подозрительное слово в URL: \"verification\"",
+        "Подозрительное слово в URL: \"login\"",
+        "Подозрительное слово в URL: \"secure\"",
+        "Использование названия \"google\" в стороннем домене verification-center.net"
+      ]
+    },
+    {
+      "name": "suspicious-subdomain-chain",
+      "url": "https://a.b.c.d.e.f.example.com/path",
+      "expected": "benign_like",
+      "requiredKinds": [
+        "subdomain"
+      ],
+      "maxMlProb": 0.6,
+      "passed": true,
+      "failures": [],
+      "verdict": "clean",
+      "score": 8,
+      "mlProbability": 0.2015,
+      "kinds": [
+        "subdomain"
+      ],
+      "reasons": [
+        "Слишком длинная цепочка поддоменов"
+      ]
+    }
+  ]
+}

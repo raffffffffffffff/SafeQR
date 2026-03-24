@@ -34,4 +34,19 @@ export const defaultProviderConfig: ProviderConfig = {
   offline: true,
 };
 
-export const suspiciousTlds = ['zip', 'mov', 'click', 'link', 'top', 'xyz', 'gq', 'tk', 'cf', 'ml'];
+export const suspiciousTlds = [
+  'zip',
+  'mov',
+  'click',
+  'link',
+  'top',
+  'xyz',
+  'gq',
+  'tk',
+  'cf',
+  'ml',
+  'icu',
+  'sbs',
+  'vip',
+  'cc',
+];

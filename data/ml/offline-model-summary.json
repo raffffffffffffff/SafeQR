@@ -1,0 +1,22 @@
+{
+  "trainedAt": "2026-03-01T15:57:27.685Z",
+  "samples": {
+    "malicious": 15000,
+    "benign": 15000
+  },
+  "thresholds": {
+    "red": 0.75,
+    "yellow": 0.47,
+    "green": 0.2
+  },
+  "metricsAtYellowThreshold": {
+    "tp": 2359,
+    "tn": 3046,
+    "fp": 10,
+    "fn": 585,
+    "precision": 0.9957788096243141,
+    "recall": 0.8012907608695652,
+    "f1": 0.8880105401844532,
+    "accuracy": 0.9008333333333334
+  }
+}

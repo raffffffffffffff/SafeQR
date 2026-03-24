@@ -1,6 +1,6 @@
 import { CameraView, type BarcodeScanningResult, scanFromURLAsync, useCameraPermissions } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -15,7 +15,6 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AnalysisCard } from '@/components/security/analysis-card';
-import { RiskBadge } from '@/components/security/risk-badge';
 import { Colors } from '@/constants/theme';
 import { FlagColors } from '@/constants/security';
 import { useColorScheme } from '@/hooks/use-color-scheme';
@@ -34,14 +33,18 @@ export default function ScanScreen() {
     surfaceAlt: isDark ? '#0f172a' : '#fff',
     border: isDark ? '#1f2937' : '#e2e8f0',
   };
-  const { addRecord, last, history, providerConfig } = useScanContext();
+  const { addRecord, last, providerConfig } = useScanContext();
   const [permission, requestPermission] = useCameraPermissions();
   const [inputUrl, setInputUrl] = useState('');
+  const [inputSource, setInputSource] = useState<'manual' | 'scan'>('manual');
   const [checking, setChecking] = useState(false);
   const [status, setStatus] = useState('Сканер готов');
   const [error, setError] = useState('');
   const [record, setRecord] = useState<ScanRecord | undefined>(last);
   const [autoOpenedId, setAutoOpenedId] = useState<string | undefined>();
+  const [scanEnabled, setScanEnabled] = useState(false);
+  const lastScanRef = useRef<{ data: string; at: number } | null>(null);
+  const SCAN_DEBOUNCE_MS = 5000;
 
   useEffect(() => {
     if (!permission) {
@@ -54,15 +57,31 @@ export default function ScanScreen() {
     await runCheck(data);
   };
 
+  const handleInputChange = (value: string) => {
+    setInputUrl(value);
+    setInputSource('manual');
+  };
+
   const onBarcodeScanned = ({ data }: BarcodeScanningResult) => {
+    if (!scanEnabled || checking) return;
+    const trimmed = data.trim();
+    if (!trimmed) return;
+    const now = Date.now();
+    if (lastScanRef.current?.data === trimmed && now - lastScanRef.current.at < SCAN_DEBOUNCE_MS) {
+      return;
+    }
+    lastScanRef.current = { data: trimmed, at: now };
+    setScanEnabled(false);
+    setInputSource('scan');
     setStatus('Проверяю URL...');
-    handleScan(data);
+    handleScan(trimmed);
   };
 
   const runCheck = async (value: string) => {
     const target = value.trim();
     if (!target) return;
 
+    setScanEnabled(false);
     setChecking(true);
     setError('');
     setStatus('Проверка ссылки...');
@@ -81,18 +100,34 @@ export default function ScanScreen() {
     }
   };
 
-  const totals = useMemo(() => {
-    const summary = { green: 0, yellow: 0, red: 0 };
-    history.forEach((entry) => {
-      summary[entry.assessment.flag] += 1;
-    });
-    return summary;
-  }, [history]);
-
   const requestCam = async () => {
     if (!permission?.granted) {
       await requestPermission();
     }
+  };
+
+  const handleScanPress = () => {
+    if (checking) return;
+    const trimmed = inputUrl.trim();
+    if (trimmed && inputSource === 'manual') {
+      setScanEnabled(false);
+      runCheck(trimmed);
+      return;
+    }
+    if (!permission?.granted) {
+      requestCam();
+      setStatus('Нет доступа к камере');
+      return;
+    }
+    if (scanEnabled) {
+      setScanEnabled(false);
+      setStatus('Сканер готов');
+      return;
+    }
+    lastScanRef.current = null;
+    setError('');
+    setStatus('Наведите камеру на QR');
+    setScanEnabled(true);
   };
 
   const handleManualOpen = () => {
@@ -124,6 +159,7 @@ export default function ScanScreen() {
     setError('');
     setStatus('Сканирую изображение...');
     setChecking(true);
+    setScanEnabled(false);
     try {
       const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!permission.granted) {
@@ -152,9 +188,10 @@ export default function ScanScreen() {
         setStatus('Сканер готов');
         return;
       }
+      setInputSource('scan');
       setChecking(false);
       await runCheck(codes[0].data);
-    } catch (err) {
+    } catch {
       setError('Не удалось обработать изображение.');
       setStatus('Ошибка проверки');
     } finally {
@@ -175,7 +212,7 @@ export default function ScanScreen() {
     <SafeAreaView style={{ flex: 1, backgroundColor: palette.bg }} edges={['top']}>
       <ScrollView contentContainerStyle={[styles.container, { backgroundColor: palette.bg }]}>
         <View style={[styles.header, styles.maxWidth]}>
-          <Text style={[styles.title, { color: palette.text }]}>SafeQR Gatekeeper</Text>
+          <Text style={[styles.title, { color: palette.text }]}>SafeQR</Text>
         </View>
 
         <View
@@ -195,11 +232,13 @@ export default function ScanScreen() {
                 style={StyleSheet.absoluteFillObject}
                 facing="back"
                 barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-                onBarcodeScanned={checking ? undefined : onBarcodeScanned}
+                onBarcodeScanned={scanEnabled && !checking ? onBarcodeScanned : undefined}
               />
-              <View style={styles.overlay}>
-                <Text style={styles.overlayText}>Наведи камеру на QR</Text>
-              </View>
+              {scanEnabled ? (
+                <View style={styles.overlay}>
+                  <Text style={styles.overlayText}>Наведи камеру на QR</Text>
+                </View>
+              ) : null}
             </View>
           ) : (
             <View style={styles.permissionBlock}>
@@ -213,7 +252,7 @@ export default function ScanScreen() {
           <View style={styles.inputRow}>
             <TextInput
               value={inputUrl}
-              onChangeText={setInputUrl}
+              onChangeText={handleInputChange}
               placeholder="Вставьте ссылку для проверки"
               placeholderTextColor={isDark ? '#94a3b8' : '#64748b'}
               style={[
@@ -228,7 +267,7 @@ export default function ScanScreen() {
             />
             <Pressable
               style={[styles.primaryButton, { backgroundColor: FlagColors.yellow }]}
-              onPress={() => runCheck(inputUrl)}
+              onPress={handleScanPress}
               disabled={checking}>
               <Text style={styles.buttonLabel}>{checking ? 'Проверяю...' : 'Проверить'}</Text>
             </Pressable>

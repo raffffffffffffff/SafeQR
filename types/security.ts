@@ -32,9 +32,13 @@ export type OfflineFinding = {
     | 'length'
     | 'entropy'
     | 'brand'
-    | 'parameters';
+    | 'parameters'
+    | 'hosting'
+    | 'shortener'
+    | 'mlModel';
   detail: string;
   score: number;
+  meta?: Record<string, unknown>;
 };
 
 export type RiskAssessment = {
